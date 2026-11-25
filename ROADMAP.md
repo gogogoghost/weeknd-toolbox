@@ -43,6 +43,11 @@ Things that are ready to pick up or close to it.
   computer at a time, so the `flip phone key` / `trust add` / `pin` sequence
   needs a clear walkthrough (which computer, which order, how the public key
   gets from one to the other).
+- **Chunk cleanup without prompts.** Removing a merged chunk's worktree and
+  its branches (`chunk/<feature>/<id>`, and the `worktree-agent-*` branch the
+  Agent tool leaves) is routine in `feature-workflow`, but the guard asks
+  every time. Let that cleanup through, while every other branch or worktree
+  removal still asks (the `harness` area: guard pattern + tests).
 - **Queue link sessions.** Only one `flip phone` session works at a time.
   Parallel chunk agents reading the phone can collide, and the guard then asks
   the user. `flip` could take a lock so a second session waits its turn
