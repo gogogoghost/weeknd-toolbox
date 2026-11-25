@@ -10,7 +10,8 @@ connects: [sd-image, phone-link, battery, kernel, config-and-profile, tests]
 
 | Area | Files | What it does |
 |---|---|---|
-| Screen power | `usr/lib/flip/screen`, `flip-screen.service`, `etc/flip/screen.conf` | Screen off after `idle_off` (600 s), sleep after `idle_sleep` (900 s, battery only), lid open/close, keypad light |
+| Screen power | `usr/lib/flip/screen`, `flip-screen.service`, `etc/flip/screen.conf` | Screen off after `idle_off` (600 s), sleep after `idle_sleep` (900 s, battery only), lid open/close, keypad light. Both clamped to 30..7200 s, `idle_off` <= `idle_sleep`; no "never" |
+| Settings broker | `usr/lib/flip/settingsd`, `flip-settings.socket`, `flip-settings.service`, `etc/flip/clock.conf` | The only way the agent changes settings: an allowlist (`SCHEMA`) with limits, over `/run/flip/settings.sock` (group `flip-settings`). Socket-activated, exits when idle |
 | Lid and power key | `etc/systemd/logind.conf.d/flip.conf` | Lid closed: suspend on battery, ignored on USB power; power key: short press ignored, long press powers off |
 | Splash | `usr/lib/flip/splash`, `flip-splash.service`, `flip-splash-shutdown@.service`, `usr/lib/systemd/system-shutdown/flip-splash`, `etc/flip/splash.conf`, `getty@tty1.service.d/` | Startup hexagons following real startup steps; shutdown animation and "UNPLUG USB" |
 | Panel | `flip-panel.service` | Brings the SPI panel up early |
@@ -32,11 +33,20 @@ connects: [sd-image, phone-link, battery, kernel, config-and-profile, tests]
   - `splash` writes `/run/flip-splash.pid`, and `screen` leaves the screen alone while that
     process lives;
   - `screen` and `splash` both check USB power via `/sys/class/power_supply`.
+- `settingsd` writes `/etc/flip/*.conf` and try-restarts the unit that reads each file.
+  Its schema defaults, limits and file-reading rules must match the program that reads the
+  file (`screen` clamps hand edits the same way). flipd forwards `flip phone settings` to
+  the same socket.
 - logind and `screen` split the sleep decisions: lid closed is logind's, idle with the lid
   open is `screen`'s. Change them together.
 - Every program has a test in `tests/test_<name>.py` that loads the overlay file directly.
 
 ## Coding notes
+
+- **The broker is a privilege boundary.** Callers are told apart only by `SO_PEERCRED`
+  (uid 0 = admin). A new agent-changeable setting goes in `SCHEMA` with its limits, and
+  `confirm`/`root_only` decided with the user. Never add an op that runs commands, takes
+  paths or writes outside its schema's files.
 
 - Files are copied as-is with their git modes. Programs must be executable in git. Never
   leave `__pycache__` or editor backups here.

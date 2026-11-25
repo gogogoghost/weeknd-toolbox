@@ -152,10 +152,20 @@ def test_bad_file_values_fall_back(broker, tmp_path):
     (tmp_path / "screen.conf").write_text("[screen]\nidle_off = soon\nidle_sleep = 0\n")
     (tmp_path / "clock.conf").write_text("[clock]\nformat = sundial\n")
     v = broker.values()
-    assert v == {"screen.idle_off": 600, "screen.idle_sleep": 30, "clock.format": "24h"}
+    # idle_off falls back to 600, then is lowered to sleep, like `screen` does
+    assert v == {"screen.idle_off": 30, "screen.idle_sleep": 30, "clock.format": "24h"}
     (tmp_path / "screen.conf").write_text("not an ini file\n")
     assert broker.values()["screen.idle_off"] == 600
     assert broker.handle({"op": "set", "key": "screen.idle_off", "value": 60}, False)["ok"]
+
+
+def test_file_values_read_like_screen_reads_them(broker, tmp_path):
+    (tmp_path / "screen.conf").write_text("[screen]\nidle_off = 1000\nidle_sleep = 300.7\n")
+    v = broker.values()
+    assert (v["screen.idle_off"], v["screen.idle_sleep"]) == (300, 300)
+    (tmp_path / "screen.conf").write_text("[screen]\nidle_off = nan\nidle_sleep = inf\n")
+    v = broker.values()
+    assert (v["screen.idle_off"], v["screen.idle_sleep"]) == (600, 900)
 
 
 @pytest.mark.parametrize("req, error", [

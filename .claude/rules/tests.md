@@ -16,7 +16,7 @@ connects: [cli, phone-overlay, phone-link, sd-image, flash-backup-device, batter
 | `test_images.py` | Image layout, initramfs reproducibility |
 | `test_backup_keys.py` | Backup checks and sums, key handling (`isolated_config`) |
 | `test_lock_fetch.py` | `pins.toml` validation, verified fetches |
-| `test_splash.py`, `test_screen.py`, `test_battery.py` | Phone-side programs, loaded from `sd/overlay/` |
+| `test_splash.py`, `test_screen.py`, `test_battery.py`, `test_settingsd.py` | Phone-side programs, loaded from `sd/overlay/` |
 | `test_harness.py` | Guard decisions, the test hook, settings, skills, agent, rules |
 
 `conftest.py` provides `fake_fastboot` and `isolated_config`.

@@ -86,8 +86,8 @@ def from_file(key, raw):
         return s["default"]
     if s["type"] == "int":
         try:
-            return min(s["max"], max(s["min"], int(raw)))
-        except ValueError:
+            return min(s["max"], max(s["min"], int(float(raw))))
+        except (ValueError, OverflowError):  # also nan, inf
             return s["default"]
     return raw if raw in s["choices"] else s["default"]
 
@@ -213,6 +213,9 @@ class Broker:
             cp = confs.setdefault(s["file"], read_conf(self.path(key)))
             raw = cp.get(s["section"], s["option"], fallback=None)
             out[key] = from_file(key, raw)
+        # A hand-edited file may have screen-off past sleep; `screen` then
+        # lowers screen-off, so report what it actually uses.
+        out["screen.idle_off"] = min(out["screen.idle_off"], out["screen.idle_sleep"])
         return out
 
     def describe(self, key, value):
