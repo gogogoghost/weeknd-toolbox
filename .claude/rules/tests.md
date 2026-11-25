@@ -11,7 +11,8 @@ connects: [cli, phone-overlay, phone-link, sd-image, flash-backup-device, batter
 | File | Covers |
 |---|---|
 | `test_sd.py` | Image staging, ownership, card checks, update over the link, toolbox-once |
-| `test_link.py` | Handshake, rejection, run, shell, push/pull, the trusted list (flipd in a thread over a socketpair) |
+| `test_link.py` | Handshake, rejection, run, shell, push/pull, the trusted list, the settings relay (flipd in a thread over a socketpair; a fake broker on a temp socket) |
+| `test_phone_settings.py` | `flip phone settings`: value conversion, errors, output (fake session) |
 | `test_device_flash.py` | Mode detection, flash plans and refusals (`fake_fastboot`) |
 | `test_images.py` | Image layout, initramfs reproducibility |
 | `test_backup_keys.py` | Backup checks and sums, key handling (`isolated_config`) |

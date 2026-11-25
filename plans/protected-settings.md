@@ -50,7 +50,7 @@ Branch: feature/protected-settings   Started: 2026-11-25
 |---|---|---|---|---|---|---|---|
 | a-broker | settingsd + schema + socket/service units + setup.sh group + clock.conf + tests | 1 | - | phone-overlay, sd-image | opus | yes | merged |
 | b-screen-limits | screen clamps timeouts to 30-7200 and couples them; screen.conf comments; tests | 1 | - | phone-overlay | sonnet | yes | merged |
-| c-flipd-cli | flipd `settings` op forwarding to the broker; `flip phone settings [get/set]`; tests with a fake broker | 2 | a | phone-link, cli | opus | yes | running |
+| c-flipd-cli | flipd `settings` op forwarding to the broker; `flip phone settings [get/set]`; tests with a fake broker | 2 | a | phone-link, cli | opus | yes | merged |
 
 Orchestrator between waves: README (Access policy, screen settings,
 `flip phone settings`), ROADMAP, rules.
@@ -58,6 +58,7 @@ Orchestrator between waves: README (Access policy, screen settings,
 ## Log
 - 2026-11-25 branch created; plan drafted
 - 2026-11-25 wave 1 merged (a, b). Broker's file reading aligned with screen (idle_off lowered to idle_sleep, floats). Rules + architecture table updated. README waits for wave 2.
+- 2026-11-25 wave 2 merged (c). Client helpers live in phone.py (rule coverage). README, rules, diagram, roadmap updated. Phone check pending.
 
 ## Hardware checks
 
