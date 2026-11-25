@@ -48,15 +48,16 @@ Branch: feature/protected-settings   Started: 2026-11-25
 ## Chunks
 | id | result | wave | depends on | areas | model | needs phone | status |
 |---|---|---|---|---|---|---|---|
-| a-broker | settingsd + schema + socket/service units + setup.sh group + clock.conf + tests | 1 | - | phone-overlay, sd-image | opus | yes | todo |
-| b-screen-limits | screen clamps timeouts to 30-7200 and couples them; screen.conf comments; tests | 1 | - | phone-overlay | sonnet | yes | todo |
-| c-flipd-cli | flipd `settings` op forwarding to the broker; `flip phone settings [get/set]`; tests with a fake broker | 2 | a | phone-link, cli | opus | yes | todo |
+| a-broker | settingsd + schema + socket/service units + setup.sh group + clock.conf + tests | 1 | - | phone-overlay, sd-image | opus | yes | merged |
+| b-screen-limits | screen clamps timeouts to 30-7200 and couples them; screen.conf comments; tests | 1 | - | phone-overlay | sonnet | yes | merged |
+| c-flipd-cli | flipd `settings` op forwarding to the broker; `flip phone settings [get/set]`; tests with a fake broker | 2 | a | phone-link, cli | opus | yes | running |
 
 Orchestrator between waves: README (Access policy, screen settings,
 `flip phone settings`), ROADMAP, rules.
 
 ## Log
 - 2026-11-25 branch created; plan drafted
+- 2026-11-25 wave 1 merged (a, b). Broker's file reading aligned with screen (idle_off lowered to idle_sleep, floats). Rules + architecture table updated. README waits for wave 2.
 
 ## Hardware checks
 
