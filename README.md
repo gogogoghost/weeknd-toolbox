@@ -49,6 +49,7 @@ Run commands as `uv run flip ...`, or install it on your PATH with
 | `flip sd update /dev/mmcblk0` | New kernel and modules on a card, keeping its data |
 | `flip phone shell` / `run CMD` | Root shell / command on the phone over USB |
 | `flip phone push` / `pull` | Copy files to / from the phone (checksum verified) |
+| `flip phone settings list` / `get KEY` / `set KEY VALUE` | Settings the agent may also change (screen timeouts, clock format) |
 | `flip phone trust list` / `add` / `remove` | Which computers the phone accepts |
 | `flip phone setup-host` | One-time udev rule so you can open the phone's port |
 | `flip clean [--all]` | Delete build outputs (never backups or keys) |
@@ -175,6 +176,46 @@ through `flipd`, and only for computers in the phone's trusted list:
 Normal use (calls, the agent, Wi-Fi, mobile data) doesn't go through this. The
 agent runs as the unprivileged user `phone`, with no sudo, so it can't reach
 admin functions. Debian security updates install automatically.
+
+**What the agent may change.** The agent is assumed to be manipulable (it
+reads messages, web pages and other people's speech), so it gets a short
+allowlist and nothing that weakens security, changes who can reach the phone,
+or can't be undone:
+
+- **Root only** (through `flipd`): trusted computers, the firewall, users and
+  groups, apt, systemd units, journald, logind, the kernel and boot, the
+  modem, NetworkManager's global settings, the flip-link udev rule, mobile
+  data on/off and its APN.
+- **The agent may change, within limits:** the screen-off and sleep
+  timeouts, the clock format (12 h / 24 h). Volume, audio output, time zone
+  and looks are planned.
+- **Needs confirmation on the phone** (Call = yes, Hang up or no answer =
+  no): joining or forgetting a Wi-Fi network, once the prompts exist. Until
+  then it stays root only.
+- **Never:** the agent sends no SMS. It reads messages only when asked and
+  treats their text as untrusted. Messages are written by speech-to-text that
+  bypasses the agent, or on the keypad, and only your key press sends them.
+
+The agent changes settings only through the settings broker (`settingsd`), a
+root service that starts on demand on `/run/flip/settings.sock` (group
+`flip-settings`, which `phone` is in). It checks every request against its
+list of settings and their limits, writes the file in `/etc/flip/` (comments
+kept) and restarts the program that reads it. `flip phone settings` goes
+through the same broker, so both sides get the same checks:
+
+```sh
+flip phone settings list
+flip phone settings set screen.idle_sleep 300
+```
+
+| Setting | Values | Notes |
+|---|---|---|
+| `screen.idle_off` | 30-7200 s (default 600) | Screen off after this long without a key press. Set above sleep, it pushes sleep up to match |
+| `screen.idle_sleep` | 30-7200 s (default 900) | Sleep after this long, lid open, on battery. Set below screen-off, it pulls screen-off down to match |
+| `clock.format` | `12h`, `24h` (default) | For screens that show the time (none yet) |
+
+A hand-edited `/etc/flip/screen.conf` is held to the same limits when it's read.
+There is no "never": on USB power the phone stays awake anyway.
 
 `flip sd build --debug` replaces flipd with a root login on the USB serial line,
 for first bring-up only. Anyone with a cable gets root on a debug card.
