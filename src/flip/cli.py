@@ -34,6 +34,8 @@ trust_app = typer.Typer(help="Which computers the phone accepts.", no_args_is_he
 app.add_typer(sd_app, name="sd")
 app.add_typer(phone_app, name="phone")
 phone_app.add_typer(trust_app, name="trust")
+settings_app = typer.Typer(help="The phone's protected settings (the same limits the agent has).")
+phone_app.add_typer(settings_app, name="settings")
 battery_app = typer.Typer(help="Battery drain, from the log the phone keeps (one line a minute).")
 app.add_typer(battery_app, name="battery")
 
@@ -386,6 +388,40 @@ def cmd_trust_remove(fingerprint: str = typer.Argument(..., help="From `flip pho
     with phone.session(port) as s:
         r = s.call("trust-remove", fingerprint=fingerprint)
     say(f"removed {r['removed']}")
+
+
+def _opener(port: Optional[str]):
+    return lambda: phone.session(port)
+
+
+@settings_app.callback(invoke_without_command=True)
+def cmd_settings(ctx: typer.Context, port: Optional[str] = PORT) -> None:
+    """Show every setting, its value and what it may be set to."""
+    if ctx.invoked_subcommand is None:
+        cmd_settings_list(port)
+
+
+@settings_app.command("list")
+def cmd_settings_list(port: Optional[str] = PORT) -> None:
+    """Show every setting, its value and what it may be set to."""
+    for key, info in phone.settings_list(_opener(port)).items():
+        print(phone.setting_line(key, info))
+
+
+@settings_app.command("get")
+def cmd_settings_get(key: str = typer.Argument(..., help="e.g. screen.idle_off"),
+                     port: Optional[str] = PORT) -> None:
+    """Show one setting's value."""
+    print(phone.settings_get(_opener(port), key))
+
+
+@settings_app.command("set")
+def cmd_settings_set(key: str = typer.Argument(..., help="e.g. screen.idle_off"),
+                     value: str = typer.Argument(..., help="Within the limits `list` shows."),
+                     port: Optional[str] = PORT) -> None:
+    """Change a setting on the phone; the program that reads it restarts."""
+    changed = phone.settings_set(_opener(port), key, value)
+    say(phone.changed_line(key, changed))
 
 
 # --- battery -----------------------------------------------------------------

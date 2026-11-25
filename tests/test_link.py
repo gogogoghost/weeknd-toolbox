@@ -1,12 +1,20 @@
+import importlib.machinery
+import importlib.util
 import io
+import json
+import os
+import shutil
 import socket
+import sys
+import tempfile
 import threading
 from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from flip.link import frame, keys
+from flip import sd
+from flip.link import frame, keys, server
 from flip.link.client import LinkError, Session
 from flip.link.frame import FdTransport, FrameReader, encode
 from flip.link.keys import TrustedHost, public_bytes
@@ -281,3 +289,187 @@ def test_feeds_stdin_from_a_pipe_without_the_buffered_reader():
     session._feed(NoBuffered())
     os.close(r)
     assert b"".join(sent) == b"hello" and sent[-1] == b""
+
+
+# --- settings: flipd relays to the broker ---------------------------------------
+
+class FakeBroker:
+    """A Unix socket answering each request line with reply(request_bytes)."""
+
+    def __init__(self, path: str, reply):
+        self.reply, self.received = reply, []
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(path)
+        self.sock.listen()
+        self.sock.settimeout(0.05)
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.thread.start()
+
+    def loop(self):
+        while not self.stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except socket.timeout:
+                continue
+            with conn, conn.makefile("rb") as f:
+                line = f.readline()
+                self.received.append(line)
+                conn.sendall(self.reply(line))
+
+    def close(self):
+        self.stop.set()
+        self.thread.join(5)
+        self.sock.close()
+
+
+@pytest.fixture
+def broker_path(monkeypatch):
+    # Unix socket paths are short (108 bytes), so not under tmp_path.
+    d = tempfile.mkdtemp(prefix="flip-")
+    path = os.path.join(d, "settings.sock")
+    monkeypatch.setattr(server, "SETTINGS_SOCKET", path)
+    yield path
+    shutil.rmtree(d)
+
+
+@pytest.fixture
+def broker(broker_path):
+    replies = {
+        "list": {"ok": True, "settings": {"clock.format": {
+            "value": "24h", "type": "choice", "choices": ["12h", "24h"],
+            "confirm": False, "root_only": False}}},
+        "get": {"ok": True, "key": "clock.format", "value": "24h"},
+        "set": {"ok": True, "changed": {"screen.idle_sleep": 300, "screen.idle_off": 300}},
+    }
+    b = FakeBroker(broker_path, lambda line: json.dumps(replies[json.loads(line)["op"]])
+                   .encode() + b"\n")
+    b.replies = replies
+    yield b
+    b.close()
+
+
+@pytest.mark.parametrize("request_", [
+    {"op": "list"},
+    {"op": "get", "key": "clock.format"},
+    {"op": "set", "key": "screen.idle_sleep", "value": 300},
+])
+def test_settings_forwards_request_and_reply_unchanged(phone, host, broker, request_):
+    phone.serve()
+    reply = phone.connect(host).call("settings", request=request_)
+    phone.join()
+    assert reply == broker.replies[request_["op"]]
+    assert [json.loads(r) for r in broker.received] == [request_]
+    assert broker.received[0].endswith(b"\n") and broker.received[0].count(b"\n") == 1
+
+
+@pytest.mark.parametrize("request_, error", [
+    ("list", "must be a JSON object"),
+    (["list"], "must be a JSON object"),
+    (None, "must be a JSON object"),
+    ({"op": "run", "argv": ["sh"]}, "unknown settings operation 'run'"),
+    ({"key": "clock.format"}, "unknown settings operation None"),
+    ({"op": "set", "key": "clock.format", "value": "x" * 5000}, "longer than 4096"),
+])
+def test_settings_refuses_bad_requests_without_asking_the_broker(phone, host, broker,
+                                                                request_, error):
+    phone.serve()
+    with pytest.raises(LinkError, match=error):
+        phone.connect(host).call("settings", request=request_)
+    phone.join()
+    assert broker.received == []
+
+
+def test_settings_without_request_is_refused(phone, host, broker):
+    phone.serve()
+    with pytest.raises(LinkError, match="must be a JSON object"):
+        phone.connect(host).call("settings")
+    phone.join()
+
+
+def test_settings_broker_not_running(phone, host, broker_path):
+    phone.serve()
+    with pytest.raises(LinkError, match="settings broker isn't running"):
+        phone.connect(host).call("settings", request={"op": "list"})
+    phone.join()
+
+
+def test_settings_broker_reply_is_capped(phone, host, broker_path):
+    b = FakeBroker(broker_path, lambda line: b'{"ok":true,"x":"' + b"a" * 70000 + b'"}\n')
+    try:
+        phone.serve()
+        with pytest.raises(LinkError, match="longer than 65536"):
+            phone.connect(host).call("settings", request={"op": "list"})
+        phone.join()
+    finally:
+        b.close()
+
+
+@pytest.mark.parametrize("reply, error", [
+    (b"", "without a reply"),
+    (b'{"ok":true', "without a reply"),
+    (b"[1,2]\n", "isn't a JSON object"),
+    (b"\xff\xfe\n", "isn't a JSON object"),
+])
+def test_settings_broker_bad_reply(phone, host, broker_path, reply, error):
+    b = FakeBroker(broker_path, lambda line: reply)
+    try:
+        phone.serve()
+        with pytest.raises(LinkError, match=error):
+            phone.connect(host).call("settings", request={"op": "list"})
+        phone.join()
+    finally:
+        b.close()
+
+
+def test_settings_broker_timeout(phone, host, broker_path, monkeypatch):
+    monkeypatch.setattr(server, "SETTINGS_TIMEOUT", 0.2)
+    silent = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    silent.bind(broker_path)
+    silent.listen()  # accepts (in the backlog) but never answers
+    try:
+        phone.serve()
+        with pytest.raises(LinkError, match="didn't answer in time"):
+            phone.connect(host).call("settings", request={"op": "list"})
+        phone.join()
+    finally:
+        silent.close()
+
+
+def test_settings_unreachable_for_untrusted_computer(phone, broker):
+    phone.serve()
+    with pytest.raises(Rejected):
+        phone.connect(Ed25519PrivateKey.generate())
+    phone.join()
+    assert broker.received == []
+
+
+def test_settings_through_the_real_broker(phone, host, broker_path, tmp_path):
+    loader = importlib.machinery.SourceFileLoader(
+        "settingsd_link", str(Path(sd.SD_SRC) / "overlay/usr/lib/flip/settingsd"))
+    spec = importlib.util.spec_from_loader("settingsd_link", loader)
+    settingsd = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    loader.exec_module(settingsd)
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    (etc / "screen.conf").write_text("[screen]\nidle_off = 600\nidle_sleep = 900\n")
+    b = settingsd.Broker(etc=str(etc), restart=lambda unit: None)
+    lsock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    lsock.bind(broker_path)
+    lsock.listen()
+
+    def serve():
+        conn, _ = lsock.accept()
+        settingsd.serve_conn(conn, b, uid_of=lambda c: 0)
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    phone.serve()
+    reply = phone.connect(host).call(
+        "settings", request={"op": "set", "key": "screen.idle_sleep", "value": 300})
+    phone.join()
+    t.join(5)
+    lsock.close()
+    assert reply == {"ok": True, "changed": {"screen.idle_sleep": 300, "screen.idle_off": 300}}
+    assert "idle_sleep = 300" in (etc / "screen.conf").read_text()

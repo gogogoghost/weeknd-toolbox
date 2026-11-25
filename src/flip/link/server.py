@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
+import json
 import os
 import platform
 import pty
@@ -37,6 +38,13 @@ from flip.link.secure import (Channel, HandshakeError, SessionRestart, fingerpri
 DEVICE = "/dev/ttyGS0"
 IDENTITY = Path("/etc/flipd/identity.pem")
 TRUSTED = Path("/etc/flipd/trusted-hosts")
+# The settings broker (sd/overlay/usr/lib/flip/settingsd). flipd only relays
+# list/get/set to it; running as root, it is the broker's admin caller.
+SETTINGS_SOCKET = "/run/flip/settings.sock"
+SETTINGS_OPS = ("list", "get", "set")
+SETTINGS_MAX_REQUEST = 4096  # the broker's line limit, newline included
+SETTINGS_MAX_REPLY = 64 * 1024
+SETTINGS_TIMEOUT = 10  # seconds; a set may restart a unit
 SHELL_ENV = {
     "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     "HOME": "/root", "USER": "root", "LOGNAME": "root", "LANG": "C.UTF-8",
@@ -276,6 +284,21 @@ class Server:
             log(f"{fingerprint(ch.peer)}: untrusted {target}")
             ch.send(m.RESULT, m.dump({"removed": target}))
 
+    def op_settings(self, ch: Channel, req: dict) -> None:
+        """Relay one request to the settings broker and its reply back, unchanged."""
+        inner = req.get("request")
+        problem = settings_problem(inner)
+        if problem:
+            ch.send(m.ERROR, m.dump({"message": problem}))
+            return
+        log(f"{fingerprint(ch.peer)}: settings {inner['op']} {inner.get('key', '')}")
+        try:
+            reply = ask_broker(SETTINGS_SOCKET, m.dump(inner), SETTINGS_TIMEOUT)
+        except BrokerError as e:
+            ch.send(m.ERROR, m.dump({"message": str(e)}))
+            return
+        ch.send(m.RESULT, reply)
+
 
 OPS = {
     "info": Server.op_info,
@@ -286,7 +309,51 @@ OPS = {
     "trust-list": Server.op_trust_list,
     "trust-add": Server.op_trust_add,
     "trust-remove": Server.op_trust_remove,
+    "settings": Server.op_settings,
 }
+
+
+class BrokerError(Exception):
+    pass
+
+
+def settings_problem(inner) -> str | None:
+    """Why flipd won't forward this settings request, or None if it will."""
+    if not isinstance(inner, dict):
+        return "a settings request must be a JSON object"
+    if inner.get("op") not in SETTINGS_OPS:
+        return f"unknown settings operation {inner.get('op')!r}"
+    if len(m.dump(inner)) + 1 > SETTINGS_MAX_REQUEST:
+        return f"settings request longer than {SETTINGS_MAX_REQUEST} bytes"
+    return None
+
+
+def ask_broker(path: str, line: bytes, timeout: float) -> bytes:
+    """Send one request line to the broker; return its reply line (a JSON object)."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(path)
+            sock.sendall(line + b"\n")
+            with sock.makefile("rb") as f:
+                reply = f.readline(SETTINGS_MAX_REPLY + 1)
+    except (FileNotFoundError, ConnectionRefusedError) as e:
+        raise BrokerError(f"the settings broker isn't running: {e.strerror}") from None
+    except socket.timeout:
+        raise BrokerError("the settings broker didn't answer in time") from None
+    except OSError as e:
+        raise BrokerError(f"the settings broker isn't reachable: {e.strerror or e}") from None
+    if len(reply) > SETTINGS_MAX_REPLY:
+        raise BrokerError(f"the settings broker's reply is longer than "
+                          f"{SETTINGS_MAX_REPLY} bytes")
+    if not reply.endswith(b"\n"):
+        raise BrokerError("the settings broker closed the connection without a reply")
+    try:
+        if not isinstance(json.loads(reply), dict):
+            raise ValueError
+    except ValueError:  # bad UTF-8 is a ValueError too
+        raise BrokerError("the settings broker's reply isn't a JSON object") from None
+    return reply.rstrip(b"\n")
 
 
 def _pump(fd: int, ch: Channel, msg_type: int) -> None:
