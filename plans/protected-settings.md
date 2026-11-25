@@ -61,6 +61,12 @@ Orchestrator between waves: README (Access policy, screen settings,
 - 2026-11-25 wave 2 merged (c). Client helpers live in phone.py (rule coverage). README, rules, diagram, roadmap updated. Phone check pending.
 
 ## Hardware checks
+- 2026-11-25, deployed live (settingsd, units, group, clock.conf, screen, screen.conf, flipd server.py):
+  socket srw-rw---- root:flip-settings; list as root; set as phone couples
+  (sleep 300 -> off 300); 5 refused; user outside the group denied; try-restart
+  of flip-screen works from the hardened unit; broker exits after 30 s idle;
+  flipd restarted and came back; `flip phone settings` list/get/set incl.
+  coupling both ways and local refusal; defaults restored (600/900).
 
 ## Deferred
 - Confirmation prompts (Call/Hang up), tied to "Who owns the screen and keypad"
