@@ -6,6 +6,7 @@ import os
 import socket
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Callable, ContextManager
 
 from flip import config
 from flip.link import client, keys as lkeys
@@ -110,3 +111,91 @@ def host_ready() -> list[str]:
     if not config.phone_key().exists():
         problems.append("no phone key yet (`flip sd build` or `flip phone pin`)")
     return problems
+
+
+# --- protected settings --------------------------------------------------------
+# flipd relays each request to the phone's settings broker (settingsd), the
+# same path the agent uses, so the broker's limits apply to the computer too.
+# These take `open_session`, a callable returning a session() context manager,
+# because one flip-link session carries one request.
+
+OpenSession = Callable[[], ContextManager]
+
+FLIPD_TOO_OLD = ("the phone's flipd is too old for settings. Run `flip sd build`, then "
+                 "update the card with `flip sd update`.")
+
+
+def settings_call(open_session: OpenSession, request: dict) -> dict:
+    """One broker request through flipd; the broker's reply when it says ok."""
+    with open_session() as s:
+        try:
+            reply = s.call("settings", request=request)
+        except client.LinkError as e:
+            # A flipd from before the settings op answers this way.
+            if str(e) == "unknown operation 'settings'":
+                raise FlipError(FLIPD_TOO_OLD) from e
+            raise
+    if not reply.get("ok"):
+        raise FlipError(f"the phone refused: {reply.get('error', 'no reason given')}")
+    return reply
+
+
+def settings_list(open_session: OpenSession) -> dict:
+    """{key: {"value", "type", "min"/"max" or "choices", "confirm", "root_only"}}"""
+    return settings_call(open_session, {"op": "list"})["settings"]
+
+
+def settings_get(open_session: OpenSession, key: str):
+    return settings_call(open_session, {"op": "get", "key": key})["value"]
+
+
+def settings_set(open_session: OpenSession, key: str, text: str) -> dict:
+    """Set KEY from its command-line text; returns every value that changed."""
+    value = setting_value(settings_list(open_session), key, text)
+    return settings_call(open_session, {"op": "set", "key": key, "value": value})["changed"]
+
+
+def setting_limits(info: dict) -> str:
+    if info["type"] == "int":
+        return f"a whole number from {info['min']} to {info['max']}"
+    return "one of " + ", ".join(info["choices"])
+
+
+def setting_value(settings: dict, key: str, text: str):
+    """The value the broker expects for KEY, or a FlipError saying what's allowed."""
+    info = settings.get(key)
+    if info is None:
+        raise FlipError(f"unknown setting {key!r}; known: {', '.join(sorted(settings))}")
+    if info["type"] == "int":
+        try:
+            value = int(text)
+        except ValueError:
+            value = None
+        if value is None or not info["min"] <= value <= info["max"]:
+            raise FlipError(f"{key} takes {setting_limits(info)}, not {text!r}")
+        return value
+    if info["type"] == "choice":
+        if text not in info["choices"]:
+            raise FlipError(f"{key} takes {setting_limits(info)}, not {text!r}")
+        return text
+    raise FlipError(f"{key} has a type this flip doesn't know ({info['type']!r}); update flip")
+
+
+def setting_line(key: str, info: dict) -> str:
+    """One line of `flip phone settings list`."""
+    if info["type"] == "int":
+        notes = [f"{info['min']}..{info['max']}"]
+    else:
+        notes = ["|".join(info.get("choices", []))]
+    if info.get("confirm"):
+        notes.append("agent needs confirmation")
+    if info.get("root_only"):
+        notes.append("admin only")
+    return f"{key} = {info['value']}  ({'; '.join(notes)})"
+
+
+def changed_line(key: str, changed: dict) -> str:
+    """E.g. "screen.idle_sleep = 300 (also screen.idle_off = 300)"."""
+    also = [f"{k} = {v}" for k, v in changed.items() if k != key]
+    line = f"{key} = {changed.get(key)}"
+    return f"{line} (also {', '.join(also)})" if also else line
