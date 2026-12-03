@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import shutil
 import sys
 import tempfile
@@ -18,6 +19,8 @@ app = typer.Typer(
     help="Build, flash and back up custom Linux for the Nokia 2780 Flip.",
     no_args_is_help=True,
     add_completion=False,
+    # Rich tracebacks print local variables, which could include the model key.
+    pretty_exceptions_show_locals=False,
 )
 backup_app = typer.Typer(help="Full eMMC backups (via the toolbox's USB storage).",
                          no_args_is_help=True)
@@ -36,6 +39,9 @@ app.add_typer(phone_app, name="phone")
 phone_app.add_typer(trust_app, name="trust")
 settings_app = typer.Typer(help="The phone's protected settings (the same limits the agent has).")
 phone_app.add_typer(settings_app, name="settings")
+model_key_app = typer.Typer(help="The Together AI key the phone's model broker uses (never "
+                                 "shown).", no_args_is_help=True)
+phone_app.add_typer(model_key_app, name="model-key")
 battery_app = typer.Typer(help="Battery drain, from the log the phone keeps (one line a minute).")
 app.add_typer(battery_app, name="battery")
 
@@ -422,6 +428,29 @@ def cmd_settings_set(key: str = typer.Argument(..., help="e.g. screen.idle_off")
     """Change a setting on the phone; the program that reads it restarts."""
     changed = phone.settings_set(_opener(port), key, value)
     say(phone.changed_line(key, changed))
+
+
+@model_key_app.command("set")
+def cmd_model_key_set(port: Optional[str] = PORT) -> None:
+    """Install the API key on the phone: typed without echo, or piped in on stdin."""
+    key = phone.read_model_key(sys.stdin, getpass.getpass)
+    status = phone.model_key_set(_opener(port), key)
+    say(f"model key installed on the phone ({status['length']} characters)")
+
+
+@model_key_app.command("status")
+def cmd_model_key_status(port: Optional[str] = PORT) -> None:
+    """Whether the phone has a model key, its length and when it was set."""
+    say(phone.model_key_line(phone.model_key_status(_opener(port))))
+
+
+@model_key_app.command("clear")
+def cmd_model_key_clear(port: Optional[str] = PORT,
+                        yes: bool = typer.Option(False, "--yes", "-y", help="Don't ask.")
+                        ) -> None:
+    """Remove the API key from the phone."""
+    r = phone.model_key_clear(_opener(port), asker(yes))
+    say("model key removed" if r["removed"] else "no model key was installed")
 
 
 # --- battery -----------------------------------------------------------------
