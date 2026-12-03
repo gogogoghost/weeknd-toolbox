@@ -21,11 +21,17 @@ Branch: feature/agent-model-broker   Started: 2026-12-03
 ## Chunks
 | id | result | wave | depends on | areas | model | needs phone | status |
 |---|---|---|---|---|---|---|---|
-| a-modeld | broker, units, model.conf, setup.sh, test client, tests vs fake server | 1 | - | phone-overlay, sd-image | opus | yes | todo |
-| b-key-install | `flip phone model-key set/status/clear` via a flipd op writing the credstore file | 1 | - | cli, phone-link | opus | yes | todo |
+| a-modeld | broker, units, model.conf, setup.sh, test client, tests vs fake server | 1 | - | phone-overlay, sd-image | opus | yes | merged |
+| b-key-install | `flip phone model-key set/status/clear` via a flipd op writing the credstore file | 1 | - | cli, phone-link | opus | yes | merged |
 
 ## Log
+- 2026-12-03 wave 1 merged (b, then a; a's first agent stalled and was finished by a second). Docs, diagram, rules updated.
 
 ## Hardware checks
+- Broker deployed live. First start failed: DynamicUser took the name flip-model, clashing with the group; fixed with User=flip-modeld. Now: socket root:flip-model 0660, phone in flip-model, model-ask as phone gets the no-key message, 13 MB, systemd-analyze exposure 2.8.
+- New flipd deployed live; `flip phone model-key status` -> no key installed.
+- TODO: user installs the key; live round-trip with flash and full (verify the model IDs in model.conf); journal usage line; idle exit.
 
 ## Deferred
+- Daily budget is checked before a call and charged after, so concurrent calls can overshoot slightly.
+- Which reasoning fields Together accepts for GLM is assumed; check in the model test.
