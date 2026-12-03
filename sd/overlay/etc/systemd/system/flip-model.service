@@ -1,0 +1,43 @@
+[Unit]
+Description=Model broker: Together AI chat for the agent, key kept out of its reach
+Requires=flip-model.socket
+After=flip-model.socket
+# No network-online ordering: the socket is up from boot, and waiting for the
+# network on a request would only delay a clear "can't reach Together" error.
+
+[Service]
+# Started on the first connection to the socket; exits by itself when idle.
+ExecStart=/usr/lib/flip/modeld
+DynamicUser=yes
+# Holds usage.json, today's token count.
+StateDirectory=flip-model
+# The key from /etc/credstore/flip-together.key, readable only by this
+# service. ImportCredential, not LoadCredential: with LoadCredential a missing
+# key stops the service from starting, so it couldn't say how to install one.
+ImportCredential=flip-together.key
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+# The listening socket, and outbound HTTPS to Together.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Eight 2 MB requests fit well within this, and a runaway can't starve the
+# 512 MB phone.
+MemoryMax=160M

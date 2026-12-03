@@ -1,0 +1,71 @@
+#!/usr/bin/python3 -I
+"""Ask the model broker one question, for checking it by hand (run as `phone`):
+
+    model-ask [--model full] [--socket PATH] QUESTION...
+
+The answer streams to stdout as it arrives; reasoning goes to stderr, then
+the token usage.
+"""
+
+import argparse
+import json
+import socket
+import sys
+
+SOCKET = "/run/flip/model.sock"
+
+
+def request(model, question):
+    return {"op": "chat", "model": model,
+            "messages": [{"role": "user", "content": question}]}
+
+
+def show(reply, out, err):
+    """Print one reply line; the exit code once the reply is over, else None."""
+    if not reply.get("ok"):
+        print(f"\nmodel-ask: {reply.get('error')}", file=err)
+        return 1
+    if reply.get("done"):
+        u = reply.get("usage") or {}
+        cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens")
+        print(f"\n[{reply.get('finish_reason')}] prompt {u.get('prompt_tokens')} "
+              f"(cached {cached}), completion {u.get('completion_tokens')}", file=err)
+        return 0
+    delta = reply.get("delta") or {}
+    thinking = delta.get("reasoning_content") or delta.get("reasoning")
+    if thinking:
+        err.write(thinking)
+        err.flush()
+    if delta.get("content"):
+        out.write(delta["content"])
+        out.flush()
+    return None
+
+
+def ask(path, req, out=sys.stdout, err=sys.stderr):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(path)
+        s.sendall(json.dumps(req).encode() + b"\n")
+        for line in s.makefile("rb"):
+            code = show(json.loads(line), out, err)
+            if code is not None:
+                return code
+    print("\nmodel-ask: the broker hung up", file=err)
+    return 1
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="Ask the model broker one question.")
+    p.add_argument("--model", default="flash")
+    p.add_argument("--socket", default=SOCKET)
+    p.add_argument("question", nargs="+")
+    a = p.parse_args(argv)
+    try:
+        return ask(a.socket, request(a.model, " ".join(a.question)))
+    except OSError as e:
+        print(f"model-ask: can't reach the broker at {a.socket}: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
