@@ -555,16 +555,18 @@ def test_units_and_setup():
                  "WantedBy=sockets.target"]:
         assert line in sock
     svc = (units / "flip-model.service").read_text().splitlines()
-    for line in ["ExecStart=/usr/lib/flip/modeld", "DynamicUser=yes",
+    for line in ["ExecStart=/usr/lib/flip/modeld", "DynamicUser=yes", "User=flip-modeld",
                  "StateDirectory=flip-model", "LoadCredential=together-key:flip-together.key",
                  "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes",
                  "PrivateTmp=yes", "PrivateDevices=yes", "CapabilityBoundingSet=",
                  "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6"]:
         assert line in svc
+    # The dynamic user can't share the socket group's name (systemd refuses).
+    assert "User=flip-model" not in svc
     # No ReadWritePaths (only its StateDirectory is writable), no [Install]
     # (socket-activated), no absolute credential path (a missing key would stop
     # it), and no waiting for the network at boot.
-    assert not any(l.startswith(("User=", "ReadWritePaths=", "LoadCredential=together-key:/",
+    assert not any(l.startswith(("ReadWritePaths=", "LoadCredential=together-key:/",
                                  "[Install]", "Wants=network-online", "After=network"))
                    for l in svc)
     setup = (Path(sd.SD_SRC) / "setup.sh").read_text()

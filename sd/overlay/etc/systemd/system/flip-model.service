@@ -9,6 +9,9 @@ After=flip-model.socket
 # Started on the first connection to the socket; exits by itself when idle.
 ExecStart=/usr/lib/flip/modeld
 DynamicUser=yes
+# Its own name: the default (the unit's name) clashes with the socket's static
+# flip-model group, and systemd then refuses to start it.
+User=flip-modeld
 # Holds usage.json, today's token count.
 StateDirectory=flip-model
 # The key from /etc/credstore/flip-together.key, readable only by this
