@@ -5,12 +5,14 @@ from __future__ import annotations
 import os
 import socket
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
-from typing import Callable, ContextManager
+from typing import Callable, ContextManager, TextIO
 
 from flip import config
 from flip.link import client, keys as lkeys
 from flip.link.secure import HandshakeError, Rejected, fingerprint
+from flip.link.server import MODEL_KEY_MAX, model_key_problem
 from flip.util import FlipError, run, say
 
 UDEV_RULE_NAME = "70-flip-link.rules"
@@ -199,3 +201,63 @@ def changed_line(key: str, changed: dict) -> str:
     also = [f"{k} = {v}" for k, v in changed.items() if k != key]
     line = f"{key} = {changed.get(key)}"
     return f"{line} (also {', '.join(also)})" if also else line
+
+
+# --- model key -----------------------------------------------------------------
+# The Together AI key for the phone's model broker. flipd writes it to one fixed
+# root-only file; the key is never echoed, logged, saved here or put in an error.
+
+MODEL_KEY_TOO_OLD = ("the phone's flipd is too old for model-key. Run `flip sd build`, then "
+                     "update the card with `flip sd update`.")
+
+
+def read_model_key(stdin: TextIO, ask: Callable[[str], str]) -> str:
+    """The key from a pipe, or typed without echo when stdin is a terminal."""
+    if stdin.isatty():
+        try:
+            text = ask("Together AI API key (not shown): ")
+        except EOFError:
+            text = ""
+    else:
+        text = stdin.readline(MODEL_KEY_MAX + 2)  # one line; more is too long anyway
+    key = text.strip()
+    problem = model_key_problem(key)
+    if problem:
+        raise FlipError(problem)
+    return key
+
+
+def model_key_call(open_session: OpenSession, action: str, **fields) -> dict:
+    with open_session() as s:
+        try:
+            return s.call("model-key", action=action, **fields)
+        except client.LinkError as e:
+            if str(e) == "unknown operation 'model-key'":
+                raise FlipError(MODEL_KEY_TOO_OLD) from None
+            raise
+
+
+def model_key_set(open_session: OpenSession, key: str) -> dict:
+    problem = model_key_problem(key)
+    if problem:
+        raise FlipError(problem)
+    return model_key_call(open_session, "set", key=key)
+
+
+def model_key_status(open_session: OpenSession) -> dict:
+    return model_key_call(open_session, "status")
+
+
+def model_key_clear(open_session: OpenSession, confirm: Callable[[str], bool]) -> dict:
+    if not confirm("Remove the model key from the phone? The agent can't use models "
+                   "until you set it again."):
+        raise FlipError("aborted, nothing was removed")
+    return model_key_call(open_session, "clear")
+
+
+def model_key_line(status: dict) -> str:
+    """What `status` shows: length and install time (local), never any of the key."""
+    if not status.get("installed"):
+        return "no model key installed"
+    when = datetime.fromtimestamp(status["mtime"]).strftime("%Y-%m-%d %H:%M")
+    return f"model key installed ({status['length']} characters, set {when})"
