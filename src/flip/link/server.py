@@ -11,6 +11,7 @@ the network.
 from __future__ import annotations
 
 import argparse
+import errno
 import fcntl
 import hashlib
 import json
@@ -19,6 +20,7 @@ import platform
 import pty
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -45,6 +47,17 @@ SETTINGS_OPS = ("list", "get", "set")
 SETTINGS_MAX_REQUEST = 4096  # the broker's line limit, newline included
 SETTINGS_MAX_REPLY = 64 * 1024
 SETTINGS_TIMEOUT = 10  # seconds; a set may restart a unit
+# The Together AI key for the model broker (modeld). systemd hands it to the
+# broker with LoadCredential=; flipd only writes this one fixed path, so the
+# model-key op can't become a general file write.
+MODEL_KEY = Path("/etc/credstore/flip-together.key")
+MODEL_KEY_MIN = 16
+MODEL_KEY_MAX = 512
+MODEL_KEY_ACTIONS = ("set", "status", "clear")
+# try-restart only touches a running broker; its failure when the unit isn't
+# installed is ignored.
+MODEL_RESTART = ["systemctl", "try-restart", "flip-model.service"]
+MODEL_RESTART_TIMEOUT = 20
 SHELL_ENV = {
     "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     "HOME": "/root", "USER": "root", "LOGNAME": "root", "LANG": "C.UTF-8",
@@ -299,6 +312,35 @@ class Server:
             return
         ch.send(m.RESULT, reply)
 
+    def op_model_key(self, ch: Channel, req: dict) -> None:
+        """Install, check or remove the model broker's API key (never echoed or logged)."""
+        action = req.get("action")
+        if action not in MODEL_KEY_ACTIONS:
+            ch.send(m.ERROR, m.dump({"message": "unknown model-key action"}))
+            return
+        if action == "set":
+            problem = model_key_problem(req.get("key"))
+            if problem:
+                ch.send(m.ERROR, m.dump({"message": problem}))
+                return
+        log(f"{fingerprint(ch.peer)}: model-key {action}")
+        try:
+            if action == "set":
+                model_key_write(MODEL_KEY, req["key"])
+            elif action == "clear":
+                removed = model_key_clear(MODEL_KEY)
+        except OSError as e:
+            # The path and the OS's reason only: the key is never part of an error.
+            ch.send(m.ERROR, m.dump({"message": f"model key {action} failed on {MODEL_KEY}: "
+                                                f"{e.strerror or type(e).__name__}"}))
+            return
+        if action != "status":
+            restart_model_broker()
+        reply = model_key_status(MODEL_KEY)
+        if action == "clear":
+            reply["removed"] = removed
+        ch.send(m.RESULT, m.dump(reply))
+
 
 OPS = {
     "info": Server.op_info,
@@ -310,6 +352,7 @@ OPS = {
     "trust-add": Server.op_trust_add,
     "trust-remove": Server.op_trust_remove,
     "settings": Server.op_settings,
+    "model-key": Server.op_model_key,
 }
 
 
@@ -326,6 +369,83 @@ def settings_problem(inner) -> str | None:
     if len(m.dump(inner)) + 1 > SETTINGS_MAX_REQUEST:
         return f"settings request longer than {SETTINGS_MAX_REQUEST} bytes"
     return None
+
+
+def model_key_problem(key) -> str | None:
+    """Why this isn't a plausible API key, or None. Never quotes the key."""
+    if not isinstance(key, str) or not key:
+        return "no model key given"
+    if not MODEL_KEY_MIN <= len(key) <= MODEL_KEY_MAX:
+        return (f"the model key must be {MODEL_KEY_MIN} to {MODEL_KEY_MAX} characters "
+                f"(got {len(key)})")
+    if not all("!" <= c <= "~" for c in key):
+        return "the model key must be printable ASCII without spaces"
+    return None
+
+
+def model_key_status(path: Path) -> dict:
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return {"installed": False}
+    return {"installed": True, "length": st.st_size, "mtime": int(st.st_mtime)}
+
+
+def model_key_write(path: Path, key: str) -> None:
+    """Replace the key file atomically: 0600 root:root, in a 0700 directory."""
+    d = path.parent
+    try:
+        os.mkdir(d, 0o700)
+    except FileExistsError:
+        pass
+    if not stat.S_ISDIR(os.lstat(d).st_mode):  # lstat: a symlink doesn't count
+        raise NotADirectoryError(errno.ENOTDIR, "not a directory", str(d))
+    os.chmod(d, 0o700)
+    tmp = d / f".{path.name}.{os.getpid()}.{os.urandom(4).hex()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        if os.geteuid() == 0:
+            os.fchown(fd, 0, 0)
+        os.fchmod(fd, 0o600)
+        os.write(fd, key.encode("ascii"))
+        os.fsync(fd)
+    except BaseException:
+        os.close(fd)
+        tmp.unlink(missing_ok=True)
+        raise
+    os.close(fd)
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    _fsync_dir(d)
+
+
+def model_key_clear(path: Path) -> bool:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        return False
+    _fsync_dir(path.parent)
+    return True
+
+
+def _fsync_dir(d: Path) -> None:
+    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def restart_model_broker() -> None:
+    """Let a running broker pick up the change; a missing unit or systemctl is fine."""
+    try:
+        subprocess.run(MODEL_RESTART, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, env=SHELL_ENV, timeout=MODEL_RESTART_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"model-key: couldn't restart the model broker: {e}")
 
 
 def ask_broker(path: str, line: bytes, timeout: float) -> bytes:

@@ -473,3 +473,128 @@ def test_settings_through_the_real_broker(phone, host, broker_path, tmp_path):
     lsock.close()
     assert reply == {"ok": True, "changed": {"screen.idle_sleep": 300, "screen.idle_off": 300}}
     assert "idle_sleep = 300" in (etc / "screen.conf").read_text()
+
+
+# --- model-key: flipd writes the model broker's API key to one fixed file ------
+
+KEY = "tgp_v1_" + "Zq9" * 12  # made up
+
+
+@pytest.fixture
+def credstore(tmp_path, monkeypatch):
+    """A fake /etc/credstore and a systemctl that records its calls."""
+    path = tmp_path / "etc" / "credstore" / "flip-together.key"
+    (tmp_path / "etc").mkdir()
+    calls = tmp_path / "restarts"
+    monkeypatch.setattr(server, "MODEL_KEY", path)
+    monkeypatch.setattr(server, "MODEL_RESTART", ["sh", "-c", f'echo "$0" >> {calls}', "x"])
+    return path, lambda: len(calls.read_text().splitlines()) if calls.exists() else 0
+
+
+def model_key(phone, host, **fields):
+    phone.serve()
+    try:
+        return phone.connect(host).call("model-key", **fields)
+    finally:
+        phone.join()
+
+
+def test_model_key_set_writes_a_private_file(phone, host, credstore, capfd):
+    path, restarts = credstore
+    reply = model_key(phone, host, action="set", key=KEY)
+    assert reply["installed"] and reply["length"] == len(KEY) and reply["mtime"] > 0
+    assert path.read_text() == KEY
+    assert path.stat().st_mode & 0o7777 == 0o600
+    assert path.parent.stat().st_mode & 0o7777 == 0o700
+    assert os.listdir(path.parent) == [path.name]  # no temp file left behind
+    assert restarts() == 1
+    out, err = capfd.readouterr()
+    assert "model-key set" in err
+    assert KEY not in out + err
+
+
+def test_model_key_set_replaces_atomically_and_tightens_the_directory(phone, host, credstore):
+    path, _ = credstore
+    path.parent.mkdir()
+    path.parent.chmod(0o755)
+    path.write_text("old-key-old-key-old-key")
+    old_inode = path.stat().st_ino
+    model_key(phone, host, action="set", key=KEY)
+    assert path.read_text() == KEY
+    assert path.stat().st_ino != old_inode  # renamed into place, not rewritten
+    assert path.stat().st_mode & 0o7777 == 0o600
+    assert path.parent.stat().st_mode & 0o7777 == 0o700
+    assert os.listdir(path.parent) == [path.name]
+
+
+def test_model_key_status_and_clear(phone, host, credstore):
+    path, restarts = credstore
+    assert model_key(phone, host, action="status") == {"installed": False}
+    assert restarts() == 0
+    model_key(phone, host, action="set", key=KEY)
+    status = model_key(phone, host, action="status")
+    assert status["installed"] and status["length"] == len(KEY)
+    assert KEY not in json.dumps(status)
+    assert model_key(phone, host, action="clear") == {"installed": False, "removed": True}
+    assert not path.exists()
+    assert model_key(phone, host, action="clear") == {"installed": False, "removed": False}
+    assert restarts() == 3  # set, clear, clear
+
+
+@pytest.mark.parametrize("fields, error", [
+    ({"action": "set"}, "no model key given"),
+    ({"action": "set", "key": ""}, "no model key given"),
+    ({"action": "set", "key": 12345678901234567890}, "no model key given"),
+    ({"action": "set", "key": "short-key"}, "16 to 512 characters"),
+    ({"action": "set", "key": KEY * 20}, "16 to 512 characters"),
+    ({"action": "set", "key": KEY[:10] + " " + KEY[10:]}, "printable ASCII"),
+    ({"action": "set", "key": KEY + "\n"}, "printable ASCII"),
+    ({"action": "set", "key": KEY + "é"}, "printable ASCII"),
+    ({"action": "write", "key": KEY}, "unknown model-key action"),
+    ({"key": KEY}, "unknown model-key action"),
+])
+def test_model_key_refuses_bad_requests(phone, host, credstore, capfd, fields, error):
+    path, restarts = credstore
+    with pytest.raises(LinkError, match=error) as e:
+        model_key(phone, host, **fields)
+    assert not path.parent.exists()
+    assert restarts() == 0
+    out, err = capfd.readouterr()
+    assert KEY[:12] not in str(e.value) + out + err
+
+
+def test_model_key_ignores_a_requested_path(phone, host, credstore, tmp_path):
+    path, _ = credstore
+    elsewhere = tmp_path / "elsewhere"
+    model_key(phone, host, action="set", key=KEY, path=str(elsewhere), mode=0o777)
+    assert not elsewhere.exists()
+    assert path.read_text() == KEY
+    assert path.stat().st_mode & 0o7777 == 0o600
+
+
+def test_model_key_refuses_a_symlinked_credstore(phone, host, credstore, tmp_path):
+    path, restarts = credstore
+    target = tmp_path / "public"
+    target.mkdir()
+    path.parent.symlink_to(target)
+    with pytest.raises(LinkError, match="not a directory") as e:
+        model_key(phone, host, action="set", key=KEY)
+    assert KEY not in str(e.value)
+    assert os.listdir(target) == []
+    assert restarts() == 0
+
+
+def test_model_key_works_without_the_broker_unit(phone, host, credstore, monkeypatch):
+    monkeypatch.setattr(server, "MODEL_RESTART", ["/nonexistent/systemctl"])
+    assert model_key(phone, host, action="set", key=KEY)["installed"]
+    monkeypatch.setattr(server, "MODEL_RESTART", ["false"])
+    assert model_key(phone, host, action="clear")["removed"]
+
+
+def test_model_key_unreachable_for_untrusted_computer(phone, credstore):
+    path, _ = credstore
+    phone.serve()
+    with pytest.raises(Rejected):
+        phone.connect(Ed25519PrivateKey.generate())
+    phone.join()
+    assert not path.parent.exists()
