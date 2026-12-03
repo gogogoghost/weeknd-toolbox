@@ -222,10 +222,11 @@ privileges. The agent sends the exact message list it wants; the broker adds
 the API key, sends it to Together AI unchanged and streams the reply back. The
 agent never sees the key, and the broker allows only the models named in
 `/etc/flip/model.conf` (`flash` and `full`), caps each reply's length and
-stops at a daily token budget, so a manipulated agent can't run up a bill.
+stops at a daily token budget (each call reserves its worst case before it
+starts), so a manipulated agent can't run up a bill.
 Each call's token counts (including cache hits) go to the journal, never the
-text. Together doesn't train on prompts, and new Together accounts keep none
-(zero data retention).
+text. Check in Together's account settings that prompt storage is off (the default
+for new accounts when this was written, December 2026), so prompts aren't kept.
 
 Install the key from a trusted computer. It's typed without echo, or piped
 from a password manager, and stored on the phone in

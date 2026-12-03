@@ -277,9 +277,14 @@ def test_daily_budget(broker, together, tmp_path, day):
     state = tmp_path / "state/usage.json"
     call(broker, chat())
     assert json.loads(state.read_text()) == {"day": "2026-12-03", "used": 15}
-    state.write_text(json.dumps({"day": "2026-12-03", "used": 1999990}))
-    assert call(broker, chat())[-1]["done"]  # not spent yet: allowed, then charged
-    assert call(broker, {"op": "models"})[0]["used_today"] == 2000005
+    # Near the limit a call fits only if its worst case does.
+    state.write_text(json.dumps({"day": "2026-12-03", "used": 1999900}))
+    r = call(broker, chat())
+    assert not r[0]["ok"] and "could use up to" in r[0]["error"]
+    assert "only 100 of today's budget are free" in r[0]["error"]
+    assert call(broker, chat(max_tokens=10))[-1]["done"]
+    assert call(broker, {"op": "models"})[0]["used_today"] == 1999915
+    state.write_text(json.dumps({"day": "2026-12-03", "used": 2000005}))
     r = call(broker, chat())
     assert r == [{"ok": False, "error": "today's token budget is spent (2000005 of 2000000); "
                                         "it resets at 00:00 UTC"}]
@@ -287,6 +292,25 @@ def test_daily_budget(broker, together, tmp_path, day):
     day["value"] = "2026-12-04"
     assert call(broker, chat())[-1]["done"]
     assert json.loads(state.read_text()) == {"day": "2026-12-04", "used": 15}
+
+
+def test_running_calls_reserve_their_worst_case(modeld, tmp_path):
+    budget = modeld.Budget(str(tmp_path), 1000, today=lambda: "2026-12-03")
+    budget.reserve(600)  # a call still running
+    with pytest.raises(modeld.Refused, match="only 400 of today's budget are free"):
+        budget.reserve(500)
+    budget.reserve(400)
+    budget.release(600)
+    budget.charge(50)  # the first call's real use
+    budget.reserve(550)
+    with pytest.raises(modeld.Refused, match="only 0 of"):
+        budget.reserve(1)
+
+
+def test_finished_calls_free_their_reservation(broker):
+    for _ in range(3):
+        assert call(broker, chat())[-1]["done"]
+    assert broker.budget.pending == 0
 
 
 def test_unreadable_budget_file_counts_as_unused(broker, tmp_path):
@@ -340,6 +364,10 @@ def test_malformed_key(broker, together, tmp_path):
     (400, {"error": {"message": f"bad request, key was {KEY}"}},
      "Together refused the request (HTTP 400): bad request, key was ***"),
     (404, b"", "Together refused the request (HTTP 404)"),
+    (403, {"error": {"message": f"key {KEY[:24]} lacks access"}},
+     "Together refused the request (HTTP 403)"),
+    (400, {"error": {"message": f"bad key prefix {KEY[:22]}"}},
+     "Together refused the request (HTTP 400): bad key prefix ***"),
 ])
 def test_upstream_errors(broker, together, status, body, error, capsys):
     together.script = lambda h: h.fail(status, body)

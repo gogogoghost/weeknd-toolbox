@@ -240,13 +240,16 @@ def utc_day():
 
 
 class Budget:
-    """Tokens used today (UTC), in a small JSON file. Concurrent calls are
-    checked before they're charged, so the last few may overshoot a little."""
+    """Tokens used today (UTC), in a small JSON file. Each call reserves its
+    worst case (its request plus max_tokens) before it starts, so calls
+    running at once can't together go past the budget; the real count is
+    charged when it ends."""
 
     def __init__(self, state_dir, daily, today=utc_day):
         self.path = os.path.join(state_dir, STATE_FILE)
         self.daily, self.today = daily, today
         self.lock = threading.Lock()
+        self.pending = 0  # reserved by calls still running
 
     def used(self):
         try:
@@ -258,11 +261,22 @@ class Budget:
             pass
         return 0
 
-    def check(self):
-        used = self.used()
-        if used >= self.daily:
-            raise Refused(f"today's token budget is spent ({used} of {self.daily}); "
-                          "it resets at 00:00 UTC")
+    def reserve(self, tokens):
+        with self.lock:
+            used = self.used()
+            if used >= self.daily:
+                raise Refused(f"today's token budget is spent ({used} of {self.daily}); "
+                              "it resets at 00:00 UTC")
+            left = self.daily - used - self.pending
+            if tokens > left:
+                raise Refused(f"this request could use up to {tokens} tokens, but only "
+                              f"{max(0, left)} of today's budget are free; send less or "
+                              "lower max_tokens (it resets at 00:00 UTC)")
+            self.pending += tokens
+
+    def release(self, tokens):
+        with self.lock:
+            self.pending -= tokens
 
     def charge(self, tokens):
         with self.lock:
@@ -300,12 +314,16 @@ def error_detail(body):
         detail = err.get("message", "") if isinstance(err, dict) else str(err or "")
     except (ValueError, AttributeError):
         return ""
-    return " ".join(str(detail).split())[:200]
+    detail = " ".join(str(detail).split())[:200]
+    # An error may quote part of the key; hide anything token-like.
+    return re.sub(r"[A-Za-z0-9_\-]{20,}", "***", detail)
 
 
 def upstream_error(status, body):
     """A short message for an HTTP error from Together."""
     detail = error_detail(body)
+    if status == 403:  # can quote the account or key; say nothing more
+        return "Together refused the request (HTTP 403)"
     if status == 401:
         return "Together rejected the API key; on the computer run `flip phone model-key set`"
     if status == 429:
@@ -388,8 +406,9 @@ class Broker:
         model_id, fields = check_chat(values, self.conf)
         key = read_key(self.cred_dir)
         self.secrets.add(key)
-        self.budget.check()
         body = upstream_body(model_id, fields, raws["messages"])
+        reserved = len(body) // 4 + fields["max_tokens"]
+        self.budget.reserve(reserved)
 
         def out(reply):
             try:
@@ -433,6 +452,7 @@ class Broker:
         finally:
             if conn is not None:
                 conn.close()
+            self.budget.release(reserved)
             self.account(uid, values["model"], usage, finish, start, len(body), streamed)
         out({"ok": True, "done": True, "finish_reason": finish, "usage": usage})
 

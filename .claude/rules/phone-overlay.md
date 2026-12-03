@@ -40,7 +40,8 @@ connects: [sd-image, phone-link, battery, kernel, config-and-profile, tests]
   the same socket.
 - flipd's `model-key` op writes `/etc/credstore/flip-together.key` and try-restarts
   `flip-model.service`. The credential is optional in the unit, so the broker starts without
-  a key and tells the agent to run `flip phone model-key set`.
+  a key and tells the agent to run `flip phone model-key set`. systemd loads the credential
+  when the unit starts, so the restart is needed, and it cuts off a reply in progress.
 - logind and `screen` split the sleep decisions: lid closed is logind's, idle with the lid
   open is `screen`'s. Change them together.
 - Every program has a test in `tests/test_<name>.py` that loads the overlay file directly.
