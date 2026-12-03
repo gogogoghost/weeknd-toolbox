@@ -12,9 +12,10 @@ DynamicUser=yes
 # Holds usage.json, today's token count.
 StateDirectory=flip-model
 # The key from /etc/credstore/flip-together.key, readable only by this
-# service. ImportCredential, not LoadCredential: with LoadCredential a missing
-# key stops the service from starting, so it couldn't say how to install one.
-ImportCredential=flip-together.key
+# service as $CREDENTIALS_DIRECTORY/together-key. Named, not an absolute path:
+# a missing absolute path stops the service from starting, so it couldn't tell
+# the agent how to install a key; a missing credstore name is skipped.
+LoadCredential=together-key:flip-together.key
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

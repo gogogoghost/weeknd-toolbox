@@ -6,8 +6,8 @@ limits.
 Started by systemd on the first connection to /run/flip/model.sock
 (flip-model.socket, group flip-model), it exits after IDLE seconds without
 connections. It runs as a dynamic user with no privileges; systemd hands it
-the key as the credential flip-together.key (from /etc/credstore, written by
-`flip phone model-key set`).
+the key as the credential together-key (from /etc/credstore/flip-together.key,
+written by `flip phone model-key set`).
 
 Protocol: one JSON object per line each way, several requests per connection.
   {"op": "models"}
@@ -44,7 +44,7 @@ import time
 import urllib.parse
 
 CONF = "/etc/flip/model.conf"
-CREDENTIAL = "flip-together.key"
+CREDENTIAL = "together-key"
 STATE_FILE = "usage.json"
 IDLE = 60  # seconds without connections before exiting
 CONN_TIMEOUT = 30  # seconds a client may sit silent (or not read)

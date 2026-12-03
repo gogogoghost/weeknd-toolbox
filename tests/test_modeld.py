@@ -119,7 +119,7 @@ def day():
 def broker(modeld, together, tmp_path, day):
     cred = tmp_path / "cred"
     cred.mkdir()
-    (cred / "flip-together.key").write_text(KEY + "\n")
+    (cred / "together-key").write_text(KEY + "\n")
     state = tmp_path / "state"
     state.mkdir()
     dialled = []
@@ -306,7 +306,7 @@ def test_broken_off_reply_is_an_error_and_still_charged(broker, together, tmp_pa
 # --- the key --------------------------------------------------------------
 
 def test_missing_key(broker, together, tmp_path):
-    os.unlink(tmp_path / "cred/flip-together.key")
+    os.unlink(tmp_path / "cred/together-key")
     r = call(broker, chat())
     assert r == [{"ok": False, "error": "no Together API key is installed; on the "
                                         "computer run `flip phone model-key set`"}]
@@ -316,8 +316,15 @@ def test_missing_key(broker, together, tmp_path):
     assert call(broker, {"op": "models"})[0]["ok"]  # the rest still works
 
 
+def test_key_without_trailing_newline(broker, together, tmp_path):
+    """flip phone model-key set writes the key with no newline."""
+    (tmp_path / "cred/together-key").write_text(KEY)
+    assert call(broker, chat())[-1]["done"]
+    assert together.requests[-1]["headers"]["Authorization"] == f"Bearer {KEY}"
+
+
 def test_malformed_key(broker, together, tmp_path):
-    (tmp_path / "cred/flip-together.key").write_text("abc\ndef\n")
+    (tmp_path / "cred/together-key").write_text("abc\ndef\n")
     r = call(broker, chat())
     assert not r[0]["ok"] and "malformed" in r[0]["error"]
     assert together.requests == []
@@ -549,15 +556,16 @@ def test_units_and_setup():
         assert line in sock
     svc = (units / "flip-model.service").read_text().splitlines()
     for line in ["ExecStart=/usr/lib/flip/modeld", "DynamicUser=yes",
-                 "StateDirectory=flip-model", "ImportCredential=flip-together.key",
+                 "StateDirectory=flip-model", "LoadCredential=together-key:flip-together.key",
                  "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes",
                  "PrivateTmp=yes", "PrivateDevices=yes", "CapabilityBoundingSet=",
                  "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6"]:
         assert line in svc
     # No ReadWritePaths (only its StateDirectory is writable), no [Install]
-    # (socket-activated), and no LoadCredential (a missing key would stop it).
-    assert not any(l.startswith(("User=", "ReadWritePaths=", "LoadCredential=", "[Install]",
-                                 "Wants=network-online"))
+    # (socket-activated), no absolute credential path (a missing key would stop
+    # it), and no waiting for the network at boot.
+    assert not any(l.startswith(("User=", "ReadWritePaths=", "LoadCredential=together-key:/",
+                                 "[Install]", "Wants=network-online", "After=network"))
                    for l in svc)
     setup = (Path(sd.SD_SRC) / "setup.sh").read_text()
     assert "groupadd --system flip-model" in setup
