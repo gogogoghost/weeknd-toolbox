@@ -50,6 +50,7 @@ Run commands as `uv run flip ...`, or install it on your PATH with
 | `flip phone shell` / `run CMD` | Root shell / command on the phone over USB |
 | `flip phone push` / `pull` | Copy files to / from the phone (checksum verified) |
 | `flip phone settings list` / `get KEY` / `set KEY VALUE` | Settings the agent may also change (screen timeouts, clock format) |
+| `flip phone model-key set` / `status` / `clear` | The Together AI key the agent's model broker uses (typed without echo, or piped in) |
 | `flip phone trust list` / `add` / `remove` | Which computers the phone accepts |
 | `flip phone setup-host` | One-time udev rule so you can open the phone's port |
 | `flip clean [--all]` | Delete build outputs (never backups or keys) |
@@ -213,6 +214,29 @@ flip phone settings set screen.idle_sleep 300
 | `screen.idle_off` | 30-7200 s (default 600) | Screen off after this long without a key press. Set above sleep, it pushes sleep up to match |
 | `screen.idle_sleep` | 30-7200 s (default 900) | Sleep after this long, lid open, on battery. Set below screen-off, it pulls screen-off down to match |
 | `clock.format` | `12h`, `24h` (default) | For screens that show the time (none yet) |
+
+**The agent's model.** The agent reaches its language model only through the
+model broker (`modeld`), which starts on demand on `/run/flip/model.sock`
+(group `flip-model`, which `phone` is in) and runs as a throwaway user with no
+privileges. The agent sends the exact message list it wants; the broker adds
+the API key, sends it to Together AI unchanged and streams the reply back. The
+agent never sees the key, and the broker allows only the models named in
+`/etc/flip/model.conf` (`flash` and `full`), caps each reply's length and
+stops at a daily token budget, so a manipulated agent can't run up a bill.
+Each call's token counts (including cache hits) go to the journal, never the
+text. Together doesn't train on prompts, and new Together accounts keep none
+(zero data retention).
+
+Install the key from a trusted computer. It's typed without echo, or piped
+from a password manager, and stored on the phone in
+`/etc/credstore/flip-together.key` (root only):
+
+```sh
+flip phone model-key set
+flip phone model-key status
+```
+
+`/usr/lib/flip/model-ask "question"`, run as `phone`, is a test client.
 
 A hand-edited `/etc/flip/screen.conf` is held to the same limits when it's read.
 There is no "never": on USB power the phone stays awake anyway.

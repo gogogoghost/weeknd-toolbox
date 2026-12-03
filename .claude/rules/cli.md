@@ -13,7 +13,7 @@ connects: [config-and-profile, build-and-pins, signed-images, flash-backup-devic
 ## Features
 
 - `cli.py` wires every command group with Typer: `build`, `flash`, `clean`, `doctor`, `backup`,
-  `keys`, `device`, `sd`, `phone` (+ `phone trust`, `phone settings`), `battery` (+ `battery note`).
+  `keys`, `device`, `sd`, `phone` (+ `phone trust`, `phone settings`, `phone model-key`), `battery` (+ `battery note`).
 - `util.py` has the helpers every module uses:
   - `FlipError` for expected failures, printed without a traceback;
   - `say`/`warn` for output;
@@ -39,6 +39,9 @@ connects: [config-and-profile, build-and-pins, signed-images, flash-backup-devic
 - Commands that change the phone or a card take `--yes` and confirm through `asker(yes)`. A
   module function receives `confirm` as a callable and asks before anything destructive.
   `phone settings set` doesn't: the broker's limits keep it reversible.
+- Secrets (`phone model-key set`) are read with `getpass` or from stdin, never taken as an
+  argument, and never appear in output or errors. The root Typer app sets
+  `pretty_exceptions_show_locals=False` so a traceback can't print one.
 - Raise `FlipError("plain sentence")` for anything the user can fix. Let real bugs raise
   normally, so they show a traceback.
 - Help texts are one plain sentence and say what the command does to the phone (see the

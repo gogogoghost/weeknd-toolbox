@@ -25,9 +25,12 @@ connects: [cli, sd-image, phone-overlay, config-and-profile, battery, harness, t
     toolbox-once restart, are shell commands that `sd.py` sends through it.
     It also relays `settings` requests (list/get/set only) to the settings broker's socket
     and returns the reply unchanged: flipd itself never interprets or extends them.
+    Its `model-key` op (set/status/clear) writes only `/etc/credstore/flip-together.key`
+    (0600 root, directory 0700, atomic, symlinks refused), never logs the key, and
+    try-restarts `flip-model.service`. Never let it take a path.
 - `phone.py`: the computer's link identity (`~/.config/flip/host-key.pem`), pinning the
   phone's key, `session()` for every `flip phone` command, and `setup-host` (a udev rule so
-  ModemManager leaves the port alone), and the `flip phone settings` helpers.
+  ModemManager leaves the port alone), and the `flip phone settings` and `model-key` helpers.
 - On the phone, `flip-gadget.service` + `gadget.sh` create the USB ACM serial gadget,
   `flipd.service` runs `flipd.py`, and the udev rule names the port.
 

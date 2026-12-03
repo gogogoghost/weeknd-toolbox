@@ -40,7 +40,8 @@ Things that are ready to pick up or close to it.
   agent gets neither directly. Decide alongside the agent harness.
 - **Phone agent harness.** The agent's own tool-based harness: tools, not
   code or a shell, running as user `phone`. Separate from the development
-  harness in `.claude/`.
+  harness in `.claude/`. It talks to the model through the model broker
+  (`modeld`), and builds and prunes its own context.
 - **Adding a trusted computer, step by step.** The phone is plugged into one
   computer at a time, so the `flip phone key` / `trust add` / `pin` sequence
   needs a clear walkthrough (which computer, which order, how the public key

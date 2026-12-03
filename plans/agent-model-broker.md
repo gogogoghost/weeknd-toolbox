@@ -16,7 +16,7 @@ Branch: feature/agent-model-broker   Started: 2026-12-03
 - `/etc/flip/model.conf`: names `flash` / `full` -> pinned Together model IDs
   (GLM-5.3-Flash, GLM-5.3), output cap, daily token budget (2M/day).
 - Agent's messages sent unchanged; replies streamed. Usage (tokens, cached
-  tokens) logged to /var/log/flip. At most ~8 connections at once.
+  tokens) logged to the journal. At most ~8 connections at once.
 
 ## Chunks
 | id | result | wave | depends on | areas | model | needs phone | status |

@@ -46,6 +46,7 @@ and is enabled by `sd/setup.sh`.
 | flipd, flip-gadget | `usr/lib/flipd/` | The USB admin link: encrypted, trusted computers only |
 | flip-screen | `usr/lib/flip/screen` | Screen off after 10 min idle, sleep after 15 (on battery), lid handling |
 | flip-settings | `usr/lib/flip/settingsd` | Settings broker: the agent (and flipd) change allowlisted settings through it, within limits |
+| flip-model | `usr/lib/flip/modeld` | Model broker: the agent's only way to the language model (Together AI). Holds the API key, enforces models and limits |
 | flip-splash | `usr/lib/flip/splash` | Startup and shutdown animations |
 | flip-battery-log | `usr/lib/flip/battery-log` | One line a minute to `/var/log/flip/battery.csv`, read by `flip battery` |
 | flip-modem-data | `usr/lib/flip/modem-data` | Opens the modem's data channel for ModemManager |
