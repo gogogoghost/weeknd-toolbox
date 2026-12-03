@@ -1,0 +1,373 @@
+#!/usr/bin/python3 -I
+"""Settings broker: lets the unprivileged agent (user `phone`) change an
+allowlist of settings within fixed limits, and flipd (root) use the same path.
+
+Started by systemd on the first connection to /run/flip/settings.sock
+(flip-settings.socket, group flip-settings), it exits after IDLE seconds
+without connections, so it costs no memory between requests.
+
+Protocol: one JSON object per line each way, several per connection.
+  {"op": "list"}                         -> {"ok": true, "settings": {...}}
+  {"op": "get", "key": K}                -> {"ok": true, "key": K, "value": V}
+  {"op": "set", "key": K, "value": V}    -> {"ok": true, "changed": {K: V, ...}}
+Errors: {"ok": false, "error": "..."}.
+
+The caller comes from SO_PEERCRED: uid 0 is admin, anyone else is the agent.
+Writes edit the option's line in /etc/flip/*.conf in place (comments kept),
+atomically, then try-restart the unit that reads the file.
+"""
+
+import configparser
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+
+ETC = "/etc/flip"
+IDLE = 30  # seconds without connections before exiting
+CONN_TIMEOUT = 10  # seconds a connection may sit silent
+MAX_LINE = 4096
+SD_LISTEN_FDS_START = 3
+
+# Defaults must equal the shipped /etc/flip/*.conf (tests compare them).
+# confirm: the agent needs the user's confirmation on the phone (not available
+# yet, so refused). root_only: the agent may read but never change it.
+SCHEMA = {
+    "screen.idle_off": {
+        "type": "int", "default": 600, "min": 30, "max": 7200,
+        "file": "screen.conf", "section": "screen", "option": "idle_off",
+        "unit": "flip-screen.service", "confirm": False, "root_only": False,
+    },
+    "screen.idle_sleep": {
+        "type": "int", "default": 900, "min": 30, "max": 7200,
+        "file": "screen.conf", "section": "screen", "option": "idle_sleep",
+        "unit": "flip-screen.service", "confirm": False, "root_only": False,
+    },
+    "clock.format": {
+        "type": "choice", "default": "24h", "choices": ["12h", "24h"],
+        "file": "clock.conf", "section": "clock", "option": "format",
+        "unit": None, "confirm": False, "root_only": False,
+    },
+}
+
+
+class Refused(Exception):
+    """A request that can't be done; the message goes back to the caller."""
+
+
+def log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+# --- values ---------------------------------------------------------------
+
+def check(key, value):
+    """The value if it's allowed for KEY, else Refused. Never clamps."""
+    s = SCHEMA[key]
+    if s["type"] == "int":
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise Refused(f"{key} must be a whole number")
+        if not s["min"] <= value <= s["max"]:
+            raise Refused(f"{key} must be between {s['min']} and {s['max']}")
+    elif value not in s["choices"]:
+        raise Refused(f"{key} must be one of: {', '.join(s['choices'])}")
+    return value
+
+
+def from_file(key, raw):
+    """A value read from a conf file; out of range is clamped (like `screen`
+    does for hand edits), anything unreadable is the default."""
+    s = SCHEMA[key]
+    if raw is None:
+        return s["default"]
+    if s["type"] == "int":
+        try:
+            return min(s["max"], max(s["min"], int(float(raw))))
+        except (ValueError, OverflowError):  # also nan, inf
+            return s["default"]
+    return raw if raw in s["choices"] else s["default"]
+
+
+def coupled(key, value, current):
+    """Extra changes that keep screen-off no later than sleep."""
+    if key == "screen.idle_sleep" and value < current["screen.idle_off"]:
+        return {"screen.idle_off": value}
+    if key == "screen.idle_off" and value > current["screen.idle_sleep"]:
+        return {"screen.idle_sleep": value}
+    return {}
+
+
+# --- conf files -----------------------------------------------------------
+
+def read_conf(path):
+    cp = configparser.ConfigParser(interpolation=None)
+    try:
+        cp.read(path)
+    except configparser.Error as e:
+        log(f"{path}: {e}; using defaults")
+        return configparser.ConfigParser(interpolation=None)
+    return cp
+
+
+def section_of(line):
+    s = line.strip()
+    if s.startswith("[") and s.endswith("]"):
+        return s[1:-1].strip()
+    return None
+
+
+def option_of(line):
+    s = line.strip()
+    if not s or s[0] in "#;" or line[:1].isspace():
+        return None
+    for sep in "=:":
+        if sep in s:
+            return s.split(sep, 1)[0].strip().lower()
+    return None
+
+
+def edit_ini(text, section, option, value):
+    """TEXT with OPTION in [SECTION] set to VALUE, every other line kept.
+    Adds the option at the end of its section, or the section at the end."""
+    lines = text.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    new = f"{option} = {value}\n"
+    current, insert_at = None, None
+    for i, line in enumerate(lines):
+        name = section_of(line)
+        if name is not None:
+            current = name
+            if name == section:
+                insert_at = i + 1
+            continue
+        if current != section:
+            continue
+        if option_of(line) == option.lower():
+            lines[i] = new
+            return "".join(lines)
+        if line.strip() and line.strip()[0] not in "#;":
+            insert_at = i + 1
+    if insert_at is None:
+        if lines and lines[-1].strip():
+            lines.append("\n")
+        lines += [f"[{section}]\n", new]
+    else:
+        lines.insert(insert_at, new)
+    return "".join(lines)
+
+
+def write_atomic(path, text):
+    """Replace PATH with TEXT so a crash leaves the old or the new file."""
+    d = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(dir=d, prefix="." + os.path.basename(path) + ".")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fchmod(f.fileno(), 0o644)
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
+    dfd = os.open(d, os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+def try_restart(unit):
+    try:
+        r = subprocess.run(["systemctl", "try-restart", unit], timeout=30,
+                           capture_output=True, text=True)
+        if r.returncode:
+            log(f"restarting {unit} failed: {r.stderr.strip()}")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"restarting {unit} failed: {e}")
+
+
+# --- the broker -----------------------------------------------------------
+
+class Broker:
+    """The settings logic, without sockets."""
+
+    def __init__(self, etc=ETC, restart=try_restart):
+        self.etc, self.restart = etc, restart
+        self.lock = threading.Lock()  # one change at a time
+
+    def path(self, key):
+        return os.path.join(self.etc, SCHEMA[key]["file"])
+
+    def values(self):
+        confs, out = {}, {}
+        for key, s in SCHEMA.items():
+            cp = confs.setdefault(s["file"], read_conf(self.path(key)))
+            raw = cp.get(s["section"], s["option"], fallback=None)
+            out[key] = from_file(key, raw)
+        # A hand-edited file may have screen-off past sleep; `screen` then
+        # lowers screen-off, so report what it actually uses.
+        out["screen.idle_off"] = min(out["screen.idle_off"], out["screen.idle_sleep"])
+        return out
+
+    def describe(self, key, value):
+        s = SCHEMA[key]
+        d = {"value": value, "type": s["type"], "confirm": s["confirm"],
+             "root_only": s["root_only"]}
+        if s["type"] == "int":
+            d.update(min=s["min"], max=s["max"])
+        else:
+            d["choices"] = list(s["choices"])
+        return d
+
+    def set(self, key, value, admin):
+        s = SCHEMA[key]
+        if not admin and s["root_only"]:
+            raise Refused(f"{key} can only be changed by admin")
+        if not admin and s["confirm"]:
+            raise Refused(f"{key} needs confirmation on the phone, "
+                          "which isn't available yet")
+        check(key, value)
+        with self.lock:
+            changes = {key: value, **coupled(key, value, self.values())}
+            units = set()
+            for file in dict.fromkeys(SCHEMA[k]["file"] for k in changes):
+                if self.write(file, {k: v for k, v in changes.items()
+                                     if SCHEMA[k]["file"] == file}):
+                    units.update(SCHEMA[k]["unit"] for k in changes
+                                 if SCHEMA[k]["file"] == file and SCHEMA[k]["unit"])
+            for unit in sorted(units):
+                self.restart(unit)
+        log(f"{'admin' if admin else 'agent'} set "
+            + ", ".join(f"{k}={v}" for k, v in changes.items()))
+        return changes
+
+    def write(self, file, changes):
+        """Write CHANGES into FILE; True if its text changed."""
+        path = os.path.join(self.etc, file)
+        try:
+            with open(path) as f:
+                old = f.read()
+        except FileNotFoundError:
+            old = ""
+        text = old
+        for key, value in changes.items():
+            s = SCHEMA[key]
+            text = edit_ini(text, s["section"], s["option"], value)
+        if text == old:
+            return False
+        write_atomic(path, text)
+        return True
+
+    def handle(self, req, admin):
+        """The reply to one request (already parsed)."""
+        try:
+            if not isinstance(req, dict):
+                raise Refused("a request must be a JSON object")
+            op = req.get("op")
+            if op == "list":
+                vals = self.values()
+                return {"ok": True, "settings": {
+                    k: self.describe(k, v) for k, v in vals.items()}}
+            if op not in ("get", "set"):
+                raise Refused(f"unknown operation: {op!r}")
+            key = req.get("key")
+            if not isinstance(key, str) or key not in SCHEMA:
+                raise Refused(f"unknown setting: {key!r}")
+            if op == "get":
+                return {"ok": True, "key": key, "value": self.values()[key]}
+            if "value" not in req:
+                raise Refused("set needs a value")
+            return {"ok": True, "changed": self.set(key, req["value"], admin)}
+        except Refused as e:
+            return {"ok": False, "error": str(e)}
+        except Exception as e:  # never let one request take the broker down
+            log(f"request failed: {e!r}")
+            return {"ok": False, "error": f"internal error: {e}"}
+
+    def handle_line(self, line, admin):
+        try:
+            req = json.loads(line)
+        except (ValueError, UnicodeDecodeError):
+            return {"ok": False, "error": "not valid JSON"}
+        return self.handle(req, admin)
+
+
+# --- the server -----------------------------------------------------------
+
+def peer_uid(conn):
+    """The connecting process's uid (SO_PEERCRED: pid, uid, gid)."""
+    creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    return struct.unpack("3i", creds)[1]
+
+
+def serve_conn(conn, broker, uid_of=peer_uid):
+    with conn:
+        try:
+            admin = uid_of(conn) == 0
+            conn.settimeout(CONN_TIMEOUT)
+            f = conn.makefile("rb")
+            while True:
+                line = f.readline(MAX_LINE + 1)
+                if not line:
+                    return
+                if len(line) > MAX_LINE:
+                    reply = {"ok": False, "error": f"request longer than {MAX_LINE} bytes"}
+                    conn.sendall(json.dumps(reply).encode() + b"\n")
+                    return
+                if not line.strip():
+                    continue
+                reply = broker.handle_line(line, admin)
+                conn.sendall(json.dumps(reply).encode() + b"\n")
+        except (OSError, socket.timeout):
+            return  # the caller went away or fell silent
+
+
+def serve(sock, broker, idle=IDLE, uid_of=peer_uid):
+    """Answer connections on the listening SOCK until IDLE seconds pass with
+    none open and no new one arriving."""
+    threads = []
+    sock.settimeout(idle)
+    while True:
+        try:
+            conn, _ = sock.accept()
+        except socket.timeout:
+            threads = [t for t in threads if t.is_alive()]
+            if not threads:
+                break
+            continue
+        t = threading.Thread(target=serve_conn, args=(conn, broker, uid_of))
+        t.start()
+        threads.append(t)
+    for t in threads:
+        t.join()
+
+
+def listening_socket():
+    """The socket systemd passed (LISTEN_FDS), or None."""
+    if os.environ.get("LISTEN_PID") != str(os.getpid()):
+        return None
+    if int(os.environ.get("LISTEN_FDS", "0")) < 1:
+        return None
+    return socket.socket(fileno=SD_LISTEN_FDS_START)
+
+
+def main():
+    sock = listening_socket()
+    if sock is None:
+        log("settingsd: start it through flip-settings.socket")
+        return 1
+    serve(sock, Broker())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

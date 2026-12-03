@@ -72,9 +72,50 @@ def test_config(screen, tmp_path):
     missing = screen.load_config(tmp_path / "missing")
     assert missing == {"idle_off": 600, "idle_sleep": 900}
     assert screen.load_config(OVERLAY / "etc/flip/screen.conf") == missing
+
+
+def conf(tmp_path, off, sleep):
+    path = tmp_path / "screen.conf"
+    path.write_text(f"[screen]\nidle_off = {off}\nidle_sleep = {sleep}\n")
+    return path
+
+
+@pytest.mark.parametrize("raw,want", [
+    ("0", 30), ("-5", 30), ("1", 30), ("29.9", 30), ("30", 30),
+    ("7200", 7200), ("99999", 7200), ("100", 100),
+])
+def test_config_clamps_each_value(screen, tmp_path, raw, want):
+    cfg = screen.load_config(conf(tmp_path, raw, raw))
+    assert cfg == {"idle_off": want, "idle_sleep": want}
+
+
+def test_config_invalid_falls_back_to_default(screen, tmp_path):
+    cfg = screen.load_config(conf(tmp_path, "soon", "nan"))
+    assert cfg == {"idle_off": 600, "idle_sleep": 900}
+    assert screen.load_config(conf(tmp_path, "", "")) == cfg
+
+
+def test_config_unparsable_file_uses_defaults(screen, tmp_path):
     bad = tmp_path / "screen.conf"
-    bad.write_text("[screen]\nidle_off = soon\nidle_sleep = 0\n")
-    assert screen.load_config(bad) == {"idle_off": 600, "idle_sleep": 0}
+    bad.write_text("not an ini file\n")
+    assert screen.load_config(bad) == {"idle_off": 600, "idle_sleep": 900}
+
+
+def test_config_idle_off_is_lowered_to_idle_sleep(screen, tmp_path, capsys):
+    cfg = screen.load_config(conf(tmp_path, 1000, 300))
+    assert cfg == {"idle_off": 300, "idle_sleep": 300}
+    assert "lowering" in capsys.readouterr().err
+
+
+def test_config_logs_clamping(screen, tmp_path, capsys):
+    screen.load_config(conf(tmp_path, 0, 99999))
+    err = capsys.readouterr().err
+    assert "idle_off" in err and "idle_sleep" in err
+
+
+def test_config_in_range_is_silent(screen, tmp_path, capsys):
+    screen.load_config(conf(tmp_path, 120, 240))
+    assert capsys.readouterr().err == ""
 
 
 def test_usb_power_check(screen, tmp_path):

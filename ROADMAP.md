@@ -28,13 +28,28 @@ Things that are ready to pick up or close to it.
 - **Unplugged sleep checks.** Confirm the 15-minute idle sleep happens on
   battery, and that Wi-Fi, the USB link, the modem and the panel come back
   after waking. Needs a battery run (`battery-measure` skill).
-- **Protected settings.** Agree which settings are root-only and changed
-  only through flipd, as opposed to what the agent may change. This is a
-  prerequisite for the agent.
+- **Confirmation prompts.** Call = yes, Hang up or no answer = no, for
+  settings and tools flagged `confirm` in the settings broker. Wi-Fi join and
+  forget wait on this. Depends on who owns the screen and keypad (below).
+- **More agent settings.** Volume and audio output, time zone, looks in the
+  broker's schema; later brightness, do-not-disturb, alarms.
+- **Who owns the screen and keypad.** Today the `phone` user is in the
+  `input` and `video` groups, so the agent could read every key press
+  (passwords, typed messages) and draw over a confirmation prompt. Likely a
+  separate user with only what it needs owns the display and keys, and the
+  agent gets neither directly. Decide alongside the agent harness.
 - **Phone agent harness.** The agent's own tool-based harness: tools, not
   code or a shell, running as user `phone`. Separate from the development
   harness in `.claude/`.
-- **CI.** GitHub Actions running `uv run pytest` on a clean checkout.
+- **Adding a trusted computer, step by step.** The phone is plugged into one
+  computer at a time, so the `flip phone key` / `trust add` / `pin` sequence
+  needs a clear walkthrough (which computer, which order, how the public key
+  gets from one to the other).
+- **Chunk cleanup without prompts.** Removing a merged chunk's worktree and
+  its branches (`chunk/<feature>/<id>`, and the `worktree-agent-*` branch the
+  Agent tool leaves) is routine in `feature-workflow`, but the guard asks
+  every time. Let that cleanup through, while every other branch or worktree
+  removal still asks (the `harness` area: guard pattern + tests).
 - **Queue link sessions.** Only one `flip phone` session works at a time.
   Parallel chunk agents reading the phone can collide, and the guard then asks
   the user. `flip` could take a lock so a second session waits its turn

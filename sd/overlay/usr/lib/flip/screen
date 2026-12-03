@@ -8,8 +8,10 @@ the keypad light off. Sleep (suspend) on closing is systemd-logind's job
 phone stays awake (on USB power) and handles the idle timeouts: screen off
 after idle_off, sleep after idle_sleep (on battery only, like the lid).
 
-Settings: /etc/flip/screen.conf ([screen] idle_off, idle_sleep = seconds,
-0 = never).
+Settings: /etc/flip/screen.conf ([screen] idle_off, idle_sleep = seconds).
+Each is clamped to 30..7200 (no "never"; bad values use the default), and
+idle_off is lowered to idle_sleep if it is higher. Changes are logged to
+stderr. A hand-edited file can't escape these limits.
 """
 
 import configparser
@@ -24,6 +26,7 @@ import time
 
 CONFIG = "/etc/flip/screen.conf"
 DEFAULTS = {"idle_off": "600", "idle_sleep": "900"}
+MIN_SECONDS, MAX_SECONDS = 30.0, 7200.0  # 30 s to 2 h; no "never"
 INPUT = "/dev/input"
 FB_BLANK = "/sys/class/graphics/fb0/blank"
 KEYPAD_LIGHT = "/sys/class/backlight/ext-backlight/brightness"
@@ -40,16 +43,37 @@ def eviocgsw(length):
     return (2 << 30) | (length << 16) | (ord("E") << 8) | 0x1B
 
 
+def read_seconds(raw, default, name):
+    """One timeout: invalid -> default, otherwise clamped to MIN..MAX."""
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = float("nan")
+    if value != value:  # not a number
+        print(f"screen: {name}={raw!r} is not a number, using {default:g}",
+              file=sys.stderr)
+        return default
+    clamped = min(MAX_SECONDS, max(MIN_SECONDS, value))
+    if clamped != value:
+        print(f"screen: {name}={raw} out of range, using {clamped:g}",
+              file=sys.stderr)
+    return clamped
+
+
 def load_config(path=CONFIG):
     cp = configparser.ConfigParser()
     cp.read_dict({"screen": DEFAULTS})
-    cp.read(path)
-    cfg = {}
-    for key, default in DEFAULTS.items():
-        try:
-            cfg[key] = max(0.0, float(cp["screen"].get(key)))
-        except ValueError:
-            cfg[key] = float(default)
+    try:
+        cp.read(path)
+    except configparser.Error as e:
+        print(f"screen: cannot parse {path}: {e}", file=sys.stderr)
+    cfg = {key: read_seconds(cp["screen"].get(key), float(default), key)
+           for key, default in DEFAULTS.items()}
+    # Hand-edited file: no "set last", so the shorter value wins.
+    if cfg["idle_off"] > cfg["idle_sleep"]:
+        print(f"screen: idle_off {cfg['idle_off']:g} is above idle_sleep "
+              f"{cfg['idle_sleep']:g}, lowering it", file=sys.stderr)
+        cfg["idle_off"] = cfg["idle_sleep"]
     return cfg
 
 

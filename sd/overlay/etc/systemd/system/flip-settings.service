@@ -1,0 +1,16 @@
+[Unit]
+Description=Settings broker: allowlisted settings for the agent and flipd
+Requires=flip-settings.socket
+After=flip-settings.socket
+
+[Service]
+# Started on the first connection to the socket; exits by itself when idle.
+ExecStart=/usr/lib/flip/settingsd
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/flip
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# AF_UNIX only: the listening socket and systemctl's link to systemd.
+RestrictAddressFamilies=AF_UNIX

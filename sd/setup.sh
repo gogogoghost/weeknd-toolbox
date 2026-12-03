@@ -15,8 +15,11 @@ printf '127.0.0.1\tlocalhost\n127.0.1.1\tflip\n::1\t\tlocalhost ip6-localhost ip
 ln -sf /usr/share/zoneinfo/Etc/UTC /etc/localtime
 
 # Nobody logs in with a password: admin is flipd (root), and the agent runs as
-# the unprivileged 'phone' user (no sudo installed).
-groups=audio,video,input
+# the unprivileged 'phone' user (no sudo installed). flip-settings may talk to
+# the settings broker (/run/flip/settings.sock), which changes allowlisted
+# settings within limits.
+groupadd --system flip-settings
+groups=audio,video,input,flip-settings
 getent group render >/dev/null && groups="$groups,render"
 useradd --create-home --shell /bin/bash --uid 1000 --groups "$groups" phone
 passwd --lock root
@@ -30,7 +33,7 @@ depmod "$KVER"
 
 systemctl enable flip-gadget.service flip-panel.service flip-splash.service flip-device-addresses.service nftables.service NetworkManager.service
 systemctl enable flip-splash-shutdown@poweroff.service flip-splash-shutdown@reboot.service
-systemctl enable flip-screen.service flip-battery-log.service
+systemctl enable flip-screen.service flip-battery-log.service flip-settings.socket
 if [ "$DEBUG" = 1 ]; then
 	systemctl enable serial-getty@ttyGS0.service
 else

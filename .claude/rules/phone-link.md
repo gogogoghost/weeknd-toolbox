@@ -23,9 +23,11 @@ connects: [cli, sd-image, phone-overlay, config-and-profile, battery, harness, t
   - `server.py`: flipd, the phone side. It runs commands (in a pty for `shell`), transfers
     files with checksums, and manages the trusted list. Higher-level steps, such as the
     toolbox-once restart, are shell commands that `sd.py` sends through it.
+    It also relays `settings` requests (list/get/set only) to the settings broker's socket
+    and returns the reply unchanged: flipd itself never interprets or extends them.
 - `phone.py`: the computer's link identity (`~/.config/flip/host-key.pem`), pinning the
   phone's key, `session()` for every `flip phone` command, and `setup-host` (a udev rule so
-  ModemManager leaves the port alone).
+  ModemManager leaves the port alone), and the `flip phone settings` helpers.
 - On the phone, `flip-gadget.service` + `gadget.sh` create the USB ACM serial gadget,
   `flipd.service` runs `flipd.py`, and the udev rule names the port.
 

@@ -35,7 +35,8 @@ connects: [config-and-profile, build-and-pins, phone-link, phone-overlay, toolbo
 ## Connected to
 
 - phone-overlay: `sd/overlay/` is copied verbatim, and `setup.sh` enables its units. A new
-  unit that isn't in `setup.sh` never starts on a fresh card.
+  unit that isn't in `setup.sh` never starts on a fresh card. `setup.sh` also creates the
+  `flip-settings` group (the settings broker's socket) and puts `phone` in it.
 - phone-link: `src/flip/link/` is copied into `/usr/lib/flipd/flip/link`, and the link keys
   into `/etc/flipd`. `sd.py` also uses flipd to restart the phone and to update over the
   link.

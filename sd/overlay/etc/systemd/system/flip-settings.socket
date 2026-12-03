@@ -1,0 +1,13 @@
+[Unit]
+Description=Settings broker socket (the agent and flipd change settings here)
+
+[Socket]
+ListenStream=/run/flip/settings.sock
+SocketUser=root
+SocketGroup=flip-settings
+SocketMode=0660
+DirectoryMode=0755
+Accept=no
+
+[Install]
+WantedBy=sockets.target
