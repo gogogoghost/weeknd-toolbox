@@ -178,7 +178,9 @@ def check_chat(values, conf):
 def upstream_body(model_id, fields, raw_messages):
     """The request for Together, with the agent's messages text spliced in
     unchanged (re-encoding could change bytes and break prefix caching)."""
-    head = json.dumps({"model": model_id, "stream": True, **fields})
+    # include_usage: without it a streamed reply carries no token counts.
+    head = json.dumps({"model": model_id, "stream": True,
+                       "stream_options": {"include_usage": True}, **fields})
     return (head[:-1] + ', "messages": ' + raw_messages + "}").encode()
 
 

@@ -176,7 +176,8 @@ def test_chat_streams_and_finishes(broker, together):
     assert req["headers"]["Content-Type"] == "application/json"
     assert broker.dialled == [("api.together.xyz", 443)]
     body = sent(together)
-    assert body == {"model": "zai-org/GLM-5.3-Flash", "stream": True, "max_tokens": 16384,
+    assert body == {"model": "zai-org/GLM-5.3-Flash", "stream": True,
+                    "stream_options": {"include_usage": True}, "max_tokens": 16384,
                     "messages": [{"role": "user", "content": "hi"}]}
 
 

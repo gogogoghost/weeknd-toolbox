@@ -30,8 +30,10 @@ Branch: feature/agent-model-broker   Started: 2026-12-03
 ## Hardware checks
 - Broker deployed live. First start failed: DynamicUser took the name flip-model, clashing with the group; fixed with User=flip-modeld. Now: socket root:flip-model 0660, phone in flip-model, model-ask as phone gets the no-key message, 13 MB, systemd-analyze exposure 2.8.
 - New flipd deployed live; `flip phone model-key status` -> no key installed.
-- TODO: user installs the key; live round-trip with flash and full (verify the model IDs in model.conf); journal usage line; idle exit.
+- User installed the key (`model-key status`: 50 characters). Live calls as `phone` with flash and full both work (model IDs confirmed), 0.7-1.4 s.
+- Usage first came back empty: Together streams token counts only with stream_options.include_usage. Fixed; journal now shows prompt/cached/completion.
 
 ## Deferred
+- `flip doctor` only detects fastboot and the toolbox, so it says "phone: not detected" while Debian is running and the link works. It should also try the link.
 - Daily budget is checked before a call and charged after, so concurrent calls can overshoot slightly.
 - Which reasoning fields Together accepts for GLM is assumed; check in the model test.

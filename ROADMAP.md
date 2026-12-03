@@ -46,6 +46,9 @@ Things that are ready to pick up or close to it.
   computer at a time, so the `flip phone key` / `trust add` / `pin` sequence
   needs a clear walkthrough (which computer, which order, how the public key
   gets from one to the other).
+- **`flip doctor` sees the running phone.** It only looks for fastboot and
+  the toolbox, so with Debian up and the link working it still says "phone:
+  not detected". It should also try the USB link (`flip phone info`).
 - **Chunk cleanup without prompts.** Removing a merged chunk's worktree and
   its branches (`chunk/<feature>/<id>`, and the `worktree-agent-*` branch the
   Agent tool leaves) is routine in `feature-workflow`, but the guard asks
